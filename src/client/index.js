@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
   factory: (require) => {
     const React = require('react');
     const h = React.createElement;
-    const { useState, useEffect, useCallback, useMemo } = React;
+    const { useState, useEffect, useCallback, useMemo, useRef } = React;
 
     const API_BASE = '/api/dsh-decklist';
     const WRITE_HEADERS = {
@@ -120,6 +120,8 @@ window.__ModuleLoader__.load({
       const [busyAction, setBusyAction] = useState('');
       const [error, setError] = useState('');
       const [notice, setNotice] = useState('');
+      const overviewSeqRef = useRef(0);
+      const snapshotsSeqRef = useRef(0);
 
       // Tab 1: Decks & Export & Presets
       const [showPresets, setShowPresets] = useState(true);
@@ -182,28 +184,35 @@ window.__ModuleLoader__.load({
       );
 
       const fetchSnapshots = useCallback(async (profileName) => {
+        const seq = ++snapshotsSeqRef.current;
         try {
           const qs = profileName ? `?profile=${encodeURIComponent(profileName)}` : '';
           const res = await fetch(`${API_BASE}/snapshots${qs}`, { cache: 'no-store' });
           const data = await res.json();
-          if (res.ok && data.ok) {
-            setSnapshots(Array.isArray(data.snapshots) ? data.snapshots : []);
+          if (seq !== snapshotsSeqRef.current) return;
+          if (!res.ok || !data.ok) {
+            throw new Error(data?.error || `HTTP ${res.status}`);
           }
-        } catch {
-          // 忽略快照列表拉取异常
+          setSnapshots(Array.isArray(data.snapshots) ? data.snapshots : []);
+        } catch (err) {
+          if (seq !== snapshotsSeqRef.current) return;
+          setSnapshots([]);
+          setError(`加载快照列表失败：${err?.message || String(err)}`);
         }
       }, []);
 
       const fetchOverview = useCallback(
         async (profileName) => {
+          const seq = ++overviewSeqRef.current;
           setLoading(true);
           setError('');
           try {
             const qs = profileName ? `?profile=${encodeURIComponent(profileName)}` : '';
             const res = await fetch(`${API_BASE}/overview${qs}`, { cache: 'no-store' });
             const data = await res.json();
+            if (seq !== overviewSeqRef.current) return;
             if (!res.ok || !data.ok) {
-              throw new Error(data.error || `HTTP ${res.status}`);
+              throw new Error(data?.error || `HTTP ${res.status}`);
             }
             setOverview(data);
             if (Array.isArray(data.profiles)) {
@@ -213,11 +222,14 @@ window.__ModuleLoader__.load({
             if (!profileName && nextProfile) {
               setSelectedProfile(nextProfile);
             }
-            fetchSnapshots(nextProfile);
+            await fetchSnapshots(nextProfile);
           } catch (err) {
+            if (seq !== overviewSeqRef.current) return;
             setError(`加载配装状态失败：${err?.message || String(err)}`);
           } finally {
-            setLoading(false);
+            if (seq === overviewSeqRef.current) {
+              setLoading(false);
+            }
           }
         },
         [fetchSnapshots]
@@ -252,7 +264,9 @@ window.__ModuleLoader__.load({
 
       const handleProfileChange = useCallback(
         (nextProfile) => {
+          snapshotsSeqRef.current += 1;
           setSelectedProfile(nextProfile);
+          setSnapshots([]);
           setEditorOpen(false);
           setConfirmDeleteDeckId('');
           setPendingBundleSwitch(null);

@@ -17,10 +17,12 @@ function createMockReact() {
   const memos = [];
   const callbacks = [];
   const effects = [];
+  const refs = [];
   let stateCursor = 0;
   let memoCursor = 0;
   let cbCursor = 0;
   let effectCursor = 0;
+  let refCursor = 0;
 
   function depsEqual(prev, next) {
     if (!prev || !next || prev.length !== next.length) return false;
@@ -71,6 +73,13 @@ function createMockReact() {
         effects[idx] = { effect, deps, pending: true };
       }
     },
+    useRef(initial) {
+      const idx = refCursor++;
+      if (!(idx in refs)) {
+        refs[idx] = { current: initial };
+      }
+      return refs[idx];
+    },
   };
 
   return {
@@ -80,6 +89,7 @@ function createMockReact() {
       memoCursor = 0;
       cbCursor = 0;
       effectCursor = 0;
+      refCursor = 0;
       return Component();
     },
     async flushEffects() {
@@ -476,4 +486,151 @@ test('DecklistSettingsPage renders header, tabs, and loaded views cleanly across
   assert.match(snapText, /20261225T100000000Z-abcd1234/);
   assert.match(snapText, /一键回滚/);
   assert.match(snapText, /npx @qingfeng155\/dsh-decklist snapshots --profile desktop/);
+});
+
+function createDeferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function makeProfileOverview(profile, deckName) {
+  return {
+    ok: true,
+    dshHome: '/mock/.dsh',
+    profiles: ['desktop', 'coding', 'sandbox', 'broken'],
+    defaultProfile: 'desktop',
+    profile,
+    cliAvailable: true,
+    plugins: [],
+    state: {
+      version: 1,
+      activeDeckId: null,
+      pinned: [],
+      decks: [{ id: `${profile}-deck`, name: deckName, description: '', plugins: [], tags: [] }],
+      appliedDecks: {},
+    },
+    presets: [],
+  };
+}
+
+function makeJsonResponse(payload, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => payload,
+  };
+}
+
+test('profile switch clears stale snapshots, discards out-of-order responses, awaits snapshots for loading, and surfaces snapshot errors', async () => {
+  const codingOverview = createDeferred();
+  const brokenSnapshots = createDeferred();
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  const mockReact = createMockReact();
+  const { registered } = loadClientModule({
+    mockReact,
+    fetchImpl: (url) => {
+      const u = String(url);
+      if (u === '/api/dsh-decklist/overview' || u === '/api/dsh-decklist/overview?profile=desktop') {
+        return Promise.resolve(makeJsonResponse(makeProfileOverview('desktop', 'Desktop Deck')));
+      }
+      if (u === '/api/dsh-decklist/snapshots?profile=desktop') {
+        return Promise.resolve(
+          makeJsonResponse({
+            ok: true,
+            profile: 'desktop',
+            snapshots: [
+              { id: 'snap-desktop-1', action: 'switch-deck', summary: 'Desktop snap', createdAt: '2026-12-25T10:00:00.000Z', files: {} },
+            ],
+          })
+        );
+      }
+      if (u === '/api/dsh-decklist/overview?profile=coding') {
+        return codingOverview.promise;
+      }
+      if (u === '/api/dsh-decklist/snapshots?profile=coding') {
+        return Promise.resolve(makeJsonResponse({ ok: false, error: 'coding snap failure' }, 500));
+      }
+      if (u === '/api/dsh-decklist/overview?profile=sandbox') {
+        return Promise.resolve(makeJsonResponse(makeProfileOverview('sandbox', 'Sandbox Deck')));
+      }
+      if (u === '/api/dsh-decklist/snapshots?profile=sandbox') {
+        return Promise.resolve(
+          makeJsonResponse({
+            ok: true,
+            profile: 'sandbox',
+            snapshots: [
+              { id: 'snap-sandbox-1', action: 'switch-deck', summary: 'Sandbox snap', createdAt: '2026-12-25T11:00:00.000Z', files: {} },
+            ],
+          })
+        );
+      }
+      if (u === '/api/dsh-decklist/overview?profile=broken') {
+        return Promise.resolve(makeJsonResponse(makeProfileOverview('broken', 'Broken Deck')));
+      }
+      if (u === '/api/dsh-decklist/snapshots?profile=broken') {
+        return brokenSnapshots.promise;
+      }
+      return Promise.reject(new Error(`Unexpected URL: ${u}`));
+    },
+  });
+
+  const DecklistSettingsPage = registered[0].component;
+  mockReact.render(DecklistSettingsPage);
+  await mockReact.flushEffects();
+
+  // Confirm initial desktop overview & snapshot are rendered.
+  let tree = mockReact.render(DecklistSettingsPage);
+  assert.match(extractText(tree), /Desktop Deck/);
+  assert.match(extractText(tree), /快照回滚 \(1\)/);
+
+  const selectProfile = (currentTree, nextProfile) => {
+    const select = collectNodes(currentTree, (n) => n.type === 'select')[0];
+    assert.ok(select, 'Profile selector should exist');
+    select.props.onChange({ target: { value: nextProfile } });
+  };
+
+  // Switch to coding (slow overview) -> stale desktop snapshots must clear immediately.
+  selectProfile(tree, 'coding');
+  tree = mockReact.render(DecklistSettingsPage);
+  assert.match(extractText(tree), /快照回滚 \(0\)/);
+  assert.match(extractText(tree), /刷新中\.\.\./);
+
+  // Rapidly switch to sandbox (fast overview & snapshots).
+  selectProfile(tree, 'sandbox');
+  await tick();
+  tree = mockReact.render(DecklistSettingsPage);
+  assert.match(extractText(tree), /Sandbox Deck/);
+  assert.match(extractText(tree), /快照回滚 \(1\)/);
+  assert.doesNotMatch(extractText(tree), /刷新中\.\.\./);
+
+  // Resolve stale coding overview late -> must be discarded without clobbering sandbox or showing error.
+  codingOverview.resolve(makeJsonResponse(makeProfileOverview('coding', 'Coding Deck')));
+  await tick();
+  tree = mockReact.render(DecklistSettingsPage);
+  assert.match(extractText(tree), /Sandbox Deck/);
+  assert.doesNotMatch(extractText(tree), /Coding Deck/);
+  assert.doesNotMatch(extractText(tree), /coding snap failure/);
+  assert.match(extractText(tree), /快照回滚 \(1\)/);
+
+  // Switch to broken: overview resolves first while snapshots are still pending -> loading stays true.
+  selectProfile(tree, 'broken');
+  await tick();
+  tree = mockReact.render(DecklistSettingsPage);
+  assert.match(extractText(tree), /Broken Deck/);
+  assert.match(extractText(tree), /快照回滚 \(0\)/);
+  assert.match(extractText(tree), /刷新中\.\.\./);
+
+  // Fail snapshots with HTTP 500 -> clears loading, keeps snapshots empty, surfaces error banner.
+  brokenSnapshots.resolve(makeJsonResponse({ ok: false, error: 'disk error' }, 500));
+  await tick();
+  tree = mockReact.render(DecklistSettingsPage);
+  assert.doesNotMatch(extractText(tree), /刷新中\.\.\./);
+  assert.match(extractText(tree), /快照回滚 \(0\)/);
+  assert.match(extractText(tree), /加载快照列表失败：disk error/);
 });
