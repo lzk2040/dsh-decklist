@@ -10,7 +10,7 @@ const YAML_RESERVED_WORDS = new Set([
   'true', 'false', 'null', 'yes', 'no', 'on', 'off', 'y', 'n', '~',
 ]);
 const SAFE_BARE_KEY_RE = /^[A-Za-z0-9_-]+$/;
-const SAFE_BARE_ID_RE = /^[A-Za-z0-9@/_.:-]+$/;
+const SAFE_BARE_ID_RE = /^[A-Za-z0-9_][A-Za-z0-9@/_.-]*$/;
 const SAFE_BARE_SCALAR_RE = /^[A-Za-z][A-Za-z0-9._-]*$/;
 
 function getLeadingSpaces(line) {

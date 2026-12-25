@@ -8,6 +8,7 @@ import {
   MANAGED_END,
   applyPatchMutations,
 } from '../src/core/patch-editor.js';
+import { parseCordisPatchContent } from '../src/core/dsh-env.js';
 import {
   getDecklistProfileDir,
   getSnapshotsDir,
@@ -391,4 +392,59 @@ test('snapshot rejects path traversal in profileName and missing backup file bef
     /backup.*missing/i
   );
   assert.equal(fs.readFileSync(pkgPath, 'utf8'), '{"mutated":true}');
+});
+
+test('formatYamlId quotes scoped and YAML-indicator IDs cleanly and matches them on idempotent re-runs', () => {
+  const specialIds = [
+    '@scope/plugin',
+    '-dash-prefix',
+    ':colon-prefix',
+    'trailing-colon:',
+    '`backtick-prefix',
+    'mid:colon',
+  ];
+  const mutations = [
+    ...specialIds.map((cordisId) => ({ cordisId, disabled: true })),
+    { cordisId: 'my-plugin_1', disabled: false },
+  ];
+
+  const first = applyPatchMutations('', mutations);
+  assert.equal(first.changed, true);
+
+  for (const id of specialIds) {
+    assert.ok(
+      first.content.includes(`- id: ${JSON.stringify(id)}\n`),
+      `expected quoted entry for ${id}`
+    );
+    assert.equal(
+      first.content.includes(`- id: ${id}\n`),
+      false,
+      `must not emit unquoted plain scalar for ${id}`
+    );
+    assert.equal(countInsertLevelId(first.content, id), 1);
+  }
+  assert.ok(first.content.includes('- id: my-plugin_1\n'), 'normal ID remains unquoted');
+
+  const parsedByDshEnv = parseCordisPatchContent(first.content);
+  assert.deepEqual(
+    parsedByDshEnv.entries.map((entry) => entry.id),
+    [...specialIds, 'my-plugin_1']
+  );
+
+  // Idempotent re-run matches every quoted entry without creating duplicates
+  const idempotent = applyPatchMutations(first.content, mutations);
+  assert.equal(idempotent.changed, false);
+  assert.equal(idempotent.content, first.content);
+  assert.deepEqual(idempotent.managedWritten, []);
+  assert.deepEqual(idempotent.updatedInPlace, []);
+
+  // Subsequent toggle updates quoted @scope/plugin in-place
+  const toggled = applyPatchMutations(first.content, [
+    { cordisId: '@scope/plugin', disabled: false },
+  ]);
+  assert.equal(toggled.changed, true);
+  assert.deepEqual(toggled.updatedInPlace, ['@scope/plugin']);
+  assert.deepEqual(toggled.managedWritten, []);
+  assert.equal(countInsertLevelId(toggled.content, '@scope/plugin'), 1);
+  assert.ok(toggled.content.includes('- id: "@scope/plugin"\n    disabled: false\n'));
 });
