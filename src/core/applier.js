@@ -18,6 +18,7 @@ import { switchDeck } from './switcher.js';
 
 const CLI_TIMEOUT_MS = 120_000;
 const JS_ENTRY_RE = /\.(?:mjs|cjs|js)$/i;
+const WIN_SHIM_RE = /\.(?:cmd|bat)$/i;
 const BUNDLED_RUNTIME_CANDIDATES = [
   ['bin', 'dsh.js'],
   ['bin', 'dsh.mjs'],
@@ -140,9 +141,51 @@ function serializePackageJsonPreservingFormat(pkgPath, nextPkg) {
   return (hasBom ? '\uFEFF' : '') + formatted + (hasTrailingNewline ? eol : '');
 }
 
-function toCliSpec(candidatePath) {
+function resolveWindowsCmdShim(shimPath) {
+  let content;
+  try {
+    content = fs.readFileSync(shimPath, 'utf8');
+  } catch {
+    return null;
+  }
+  const shimDir = path.dirname(shimPath);
+  const candidates = [];
+
+  const quotedRe = /"([^"\r\n]+\.(?:mjs|cjs|js))"/gi;
+  let match;
+  while ((match = quotedRe.exec(content)) !== null) {
+    candidates.push(match[1]);
+  }
+
+  const unquotedRe = /(?:%~dp0|%dp0%)([\\/]?[^\s"'&|<>]+\.(?:mjs|cjs|js))/gi;
+  while ((match = unquotedRe.exec(content)) !== null) {
+    candidates.push(`%~dp0\\${match[1]}`);
+  }
+
+  for (const rawTarget of candidates) {
+    let expanded = rawTarget.trim();
+    expanded = expanded.replace(/%~dp0[\\/]?/gi, `${shimDir}${path.sep}`);
+    expanded = expanded.replace(/%dp0%[\\/]?/gi, `${shimDir}${path.sep}`);
+    if (/%[^%]+%/.test(expanded)) continue;
+    const resolved = path.resolve(shimDir, expanded);
+    if (isExistingFile(resolved)) {
+      return resolved;
+    }
+  }
+  return null;
+}
+
+function toCliSpec(candidatePath, platform = process.platform) {
   if (JS_ENTRY_RE.test(candidatePath)) {
     return { command: process.execPath, prefixArgs: [candidatePath] };
+  }
+  // Never return raw .cmd/.bat shims on Windows because execFile(..., { shell: false }) throws EINVAL.
+  if (platform === 'win32' && WIN_SHIM_RE.test(candidatePath)) {
+    const resolvedJs = resolveWindowsCmdShim(candidatePath);
+    if (resolvedJs) {
+      return { command: process.execPath, prefixArgs: [resolvedJs] };
+    }
+    return null;
   }
   return { command: candidatePath, prefixArgs: [] };
 }
@@ -186,7 +229,7 @@ function resolveDshHomeWithEnv(dshHome, env) {
   return resolveDshHome();
 }
 
-function findBundledRuntimeCli(resolvedHome) {
+function findBundledRuntimeCli(resolvedHome, platform = process.platform) {
   const runtimesDir = path.join(resolvedHome, 'dsh-runtimes');
   if (!isDirectory(runtimesDir)) {
     return null;
@@ -213,7 +256,8 @@ function findBundledRuntimeCli(resolvedHome) {
     for (const relParts of BUNDLED_RUNTIME_CANDIDATES) {
       const candidate = path.join(runtimeRoot, ...relParts);
       if (isExistingFile(candidate)) {
-        return toCliSpec(candidate);
+        const spec = toCliSpec(candidate, platform);
+        if (spec) return spec;
       }
     }
   }
@@ -237,28 +281,31 @@ export function detectDshCli({
   if (typeof safeEnv.DSH_CLI === 'string' && safeEnv.DSH_CLI.trim().length > 0) {
     const envCli = safeEnv.DSH_CLI.trim();
     if (isExistingFile(envCli)) {
-      return toCliSpec(envCli);
+      const spec = toCliSpec(envCli, platform);
+      if (spec) return spec;
     }
   }
 
   const pathValue = getEnvPathValue(safeEnv);
   if (pathValue.length > 0) {
     const delimiter = platform === 'win32' ? ';' : ':';
-    const names = platform === 'win32' ? ['dsh.exe', 'dsh.cmd', 'dsh'] : ['dsh'];
+    // On Windows, skip extensionless POSIX shell scripts (npm places `dsh` next to `dsh.cmd`).
+    const names = platform === 'win32' ? ['dsh.exe', 'dsh.cmd'] : ['dsh'];
     for (const rawDir of pathValue.split(delimiter)) {
       const dir = rawDir.trim().replace(/^"(.*)"$/, '$1');
       if (dir.length === 0) continue;
       for (const name of names) {
         const candidate = path.join(dir, name);
         if (isExistingFile(candidate)) {
-          return toCliSpec(candidate);
+          const spec = toCliSpec(candidate, platform);
+          if (spec) return spec;
         }
       }
     }
   }
 
   const resolvedHome = resolveDshHomeWithEnv(dshHome, safeEnv);
-  return findBundledRuntimeCli(resolvedHome);
+  return findBundledRuntimeCli(resolvedHome, platform);
 }
 
 /**
@@ -380,7 +427,9 @@ export async function applyDecklist({
       enabled: [],
       seededConfigs: [],
       manualCommands,
-      restartRequired: packagesToInstall.length > 0 && !useManualCommands,
+      restartRequired:
+        (packagesToInstall.length > 0 && !useManualCommands) ||
+        packagesToEnable.some((item) => !item.inBundles),
       switched: null,
       plan,
       summary,
@@ -442,14 +491,28 @@ export async function applyDecklist({
   const patchMutations = [];
   const enabledCandidates = [];
   const enabledCandidateSeen = new Set();
+  const nextBundles = [...reloadedCtx.bundles];
+  const nextBundleSet = new Set(nextBundles);
+  const bundleEnabledSet = new Set();
+  let bundlesChanged = false;
   const newlyInstalledSet = new Set(newlyInstalled);
   const seededOwnerById = new Map();
 
   for (const item of packagesToEnable) {
     const localPlugin = reloadedByName.get(item.package);
-    if (!localPlugin || localPlugin.cordisIds.length === 0) continue;
+    if (!localPlugin) continue;
 
     let queuedEnable = false;
+    if (!localPlugin.inBundles) {
+      if (!nextBundleSet.has(item.package)) {
+        nextBundles.push(item.package);
+        nextBundleSet.add(item.package);
+        bundlesChanged = true;
+      }
+      bundleEnabledSet.add(item.package);
+      queuedEnable = true;
+    }
+
     for (const cordisId of localPlugin.cordisIds) {
       const existingEntry = existingPatchById.get(cordisId);
       if (existingEntry && existingEntry.disabled === true) {
@@ -490,6 +553,26 @@ export async function applyDecklist({
     writeFileAtomicSync(reloadedCtx.patchPath, patchResult.content);
   }
 
+  if (bundlesChanged) {
+    if (reloadedCtx.pkgError || !reloadedCtx.pkg) {
+      throw new Error(
+        `Failed to update profile package.json bundles for "${profileName}": ${reloadedCtx.pkgError?.message || 'invalid JSON'}`
+      );
+    }
+    const nextPkg = structuredClone(reloadedCtx.pkg);
+    if (!nextPkg.dsh || typeof nextPkg.dsh !== 'object') {
+      nextPkg.dsh = {};
+    }
+    if (!nextPkg.dsh.profile || typeof nextPkg.dsh.profile !== 'object') {
+      nextPkg.dsh.profile = {};
+    }
+    nextPkg.dsh.profile.bundles = nextBundles;
+    writeFileAtomicSync(
+      reloadedCtx.pkgPath,
+      serializePackageJsonPreservingFormat(reloadedCtx.pkgPath, nextPkg)
+    );
+  }
+
   const changedCordisIds = new Set([
     ...patchResult.updatedInPlace,
     ...patchResult.managedWritten,
@@ -498,7 +581,10 @@ export async function applyDecklist({
   const enabledSeen = new Set();
   for (const pkgName of enabledCandidates) {
     const localPlugin = reloadedByName.get(pkgName);
-    if (localPlugin && localPlugin.cordisIds.some((id) => changedCordisIds.has(id))) {
+    if (
+      bundleEnabledSet.has(pkgName) ||
+      (localPlugin && localPlugin.cordisIds.some((id) => changedCordisIds.has(id)))
+    ) {
       addUnique(enabled, enabledSeen, pkgName);
     }
   }
@@ -527,11 +613,15 @@ export async function applyDecklist({
     ? currentState.appliedDecks[deckId]
     : null;
 
+  const nextLocalDeckPlugins = prevDeck
+    ? unionStrings(prevDeck.plugins, deckPluginNames)
+    : deckPluginNames;
+
   let nextState = upsertLocalDeck(currentState, {
     id: deckId,
     name: decklist.name,
     description: decklist.description ?? '',
-    plugins: deckPluginNames,
+    plugins: nextLocalDeckPlugins,
     tags: decklist.tags ?? [],
   });
 
@@ -566,7 +656,7 @@ export async function applyDecklist({
 
   const membershipChanged =
     !prevDeck ||
-    !setsEqual(new Set(prevDeck.plugins), new Set(deckPluginNames)) ||
+    !setsEqual(new Set(prevDeck.plugins), new Set(nextLocalDeckPlugins)) ||
     !prevApplied ||
     !setsEqual(new Set(dedupeStrings(prevApplied.packages)), new Set(mergedApplied.packages));
 
@@ -577,7 +667,7 @@ export async function applyDecklist({
     Boolean(switched?.changed) ||
     membershipChanged;
 
-  const restartRequired = installed.length > 0;
+  const restartRequired = installed.length > 0 || bundlesChanged;
   const summaryParts = [
     `installed: ${installed.length}`,
     `enabled: ${enabled.length}`,
@@ -763,6 +853,8 @@ export function uninstallDeck({
   const removedDeclSeen = new Set();
   const reDisabledCandidates = [];
   const reDisabledSeen = new Set();
+  const reDisabledPackages = [];
+  const reDisabledOutSeen = new Set();
 
   const patchEntriesById = new Map();
   for (const entry of profileCtx.patch.entries) {
@@ -879,27 +971,39 @@ export function uninstallDeck({
     }
 
     const plugin = pluginByName.get(pkgName);
-    if (!plugin || plugin.cordisIds.length === 0) continue;
-    let queued = false;
-    for (const cid of plugin.cordisIds) {
-      if (protectedCordisIds.has(cid)) continue;
-      addUnique(disableCordisIds, disableCordisSeen, cid);
-      queued = true;
-    }
-    if (queued) {
-      addUnique(reDisabledCandidates, reDisabledSeen, pkgName);
+    if (!plugin) continue;
+    if (plugin.cordisIds.length > 0) {
+      let queued = false;
+      for (const cid of plugin.cordisIds) {
+        if (protectedCordisIds.has(cid)) continue;
+        addUnique(disableCordisIds, disableCordisSeen, cid);
+        queued = true;
+      }
+      if (queued) {
+        addUnique(reDisabledCandidates, reDisabledSeen, pkgName);
+      }
+    } else {
+      const idx = nextBundles.indexOf(pkgName);
+      if (idx !== -1) {
+        nextBundles.splice(idx, 1);
+        bundlesChanged = true;
+        addUnique(reDisabledPackages, reDisabledOutSeen, pkgName);
+      }
     }
   }
 
   // C. Exclusive seededConfigIds
+  // Resolve owners and transfer provenance BEFORE bailing on protectedCordisIds,
+  // because protectedCordisIds includes cordisIds of plugins retained by other applied decks.
   for (const cid of appliedSeeded) {
-    if (protectedCordisIds.has(cid) || otherSeededIds.has(cid)) continue;
+    if (otherSeededIds.has(cid)) continue;
     const owners = resolveSeededOwners(cid, seededOwners, profileCtx);
     const retainedOwner = owners.find((owner) => isRetained(owner));
     if (retainedOwner) {
       transferOwnership(retainedOwner, 'seeded', cid);
       continue;
     }
+    if (protectedCordisIds.has(cid)) continue;
     addUnique(removeSeededIds, removeSeededSeen, cid);
     addUnique(trackedSeededRemovals, trackedSeededSeen, cid);
   }
@@ -934,8 +1038,6 @@ export function uninstallDeck({
       addUnique(disabledPackages, disabledSeen, pkgName);
     }
   }
-  const reDisabledPackages = [];
-  const reDisabledOutSeen = new Set();
   for (const pkgName of reDisabledCandidates) {
     const plugin = pluginByName.get(pkgName);
     if (plugin && plugin.cordisIds.some((cid) => disabledChangedIds.has(cid))) {

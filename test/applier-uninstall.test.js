@@ -162,14 +162,27 @@ test('detectDshCli prefers env.DSH_CLI, then PATH, then dsh-runtimes, else null'
   });
   assert.deepEqual(fromEnv, { command: process.execPath, prefixArgs: [envCliJs] });
 
-  // 2. Missing env.DSH_CLI falls through to PATH (win32 prefers dsh.exe over dsh.cmd)
-  const fromPathWin = detectDshCli({
+  // 2. Missing env.DSH_CLI + unresolvable dsh.cmd shim on win32 falls through to dsh-runtimes JS entrypoint
+  const fromUnresolvableCmd = detectDshCli({
     dshHome,
     env: { DSH_CLI: path.join(tmp, 'missing-dsh.exe'), PATH: binDir },
     platform: 'win32',
   });
-  assert.deepEqual(fromPathWin, { command: pathCliWin, prefixArgs: [] });
+  assert.deepEqual(fromUnresolvableCmd, { command: process.execPath, prefixArgs: [runtimeBin] });
 
+  // 2b. Resolvable dsh.cmd shim on win32 unwraps to { command: process.execPath, prefixArgs: [jsEntry] }
+  const shimJs = path.join(tmp, 'app', 'dsh.js');
+  fs.mkdirSync(path.dirname(shimJs), { recursive: true });
+  fs.writeFileSync(shimJs, '// shim target\n', 'utf8');
+  fs.writeFileSync(pathCliWin, '@echo off\r\nnode "%~dp0\\..\\app\\dsh.js" %*\r\n', 'utf8');
+  const fromResolvableCmd = detectDshCli({
+    dshHome,
+    env: { PATH: binDir },
+    platform: 'win32',
+  });
+  assert.deepEqual(fromResolvableCmd, { command: process.execPath, prefixArgs: [shimJs] });
+
+  // 2c. dsh.exe takes precedence over dsh.cmd on win32
   const pathCliWinExe = path.join(binDir, 'dsh.exe');
   fs.writeFileSync(pathCliWinExe, '', 'utf8');
   const fromPathWinExe = detectDshCli({
@@ -682,4 +695,186 @@ test('src/core/index.js re-exports public functions and constants from every cor
   for (const name of expectedExports) {
     assert.equal(name in core, true, `Expected src/core/index.js to export "${name}"`);
   }
+});
+
+test('regression #1: seeded config provenance transfers to retaining deck and cleans up when last deck uninstalls in disable mode', async (t) => {
+  const tmp = makeTempDir(t);
+  const dshHome = path.join(tmp, '.dsh');
+  const profileDir = createBaseProfile(dshHome);
+  const { runner } = makeFakeCliRunner(profileDir, {
+    'pkg-shared': { version: '1.0.0', cordisId: 'pkg-shared-id' },
+  });
+
+  await applyDecklist({
+    dshHome,
+    profile: 'desktop',
+    cliRunner: runner,
+    source: {
+      schemaVersion: 1,
+      id: 'deck-a',
+      name: 'Deck A',
+      plugins: [
+        { package: 'pkg-shared', version: '1.0.0', cordisId: 'pkg-shared-id', config: { sharedOpt: 'keep-until-last' } },
+      ],
+    },
+  });
+  await applyDecklist({
+    dshHome,
+    profile: 'desktop',
+    cliRunner: runner,
+    source: {
+      schemaVersion: 1,
+      id: 'deck-b',
+      name: 'Deck B',
+      plugins: [{ package: 'pkg-shared', version: '1.0.0', cordisId: 'pkg-shared-id' }],
+    },
+  });
+
+  const unA = uninstallDeck({ dshHome, profile: 'desktop', deckId: 'deck-a', mode: 'disable' });
+  assert.ok(unA.protectedRetained.includes('pkg-shared'));
+  assert.deepEqual(unA.removedSeededConfigs, []);
+  assert.match(fs.readFileSync(path.join(profileDir, 'cordis.patch.yml'), 'utf8'), /sharedOpt: keep-until-last/);
+  const stateAfterA = loadState(dshHome, 'desktop');
+  assert.deepEqual(stateAfterA.appliedDecks['deck-b'].seededConfigIds, ['pkg-shared-id']);
+  assert.equal(stateAfterA.appliedDecks['deck-b'].seededConfigOwners['pkg-shared-id'], 'pkg-shared');
+
+  const unB = uninstallDeck({ dshHome, profile: 'desktop', deckId: 'deck-b', mode: 'disable' });
+  assert.deepEqual(unB.disabledPackages, ['pkg-shared']);
+  assert.deepEqual(unB.removedSeededConfigs, ['pkg-shared-id']);
+  const patchAfterB = fs.readFileSync(path.join(profileDir, 'cordis.patch.yml'), 'utf8');
+  assert.equal(patchAfterB.includes('sharedOpt: keep-until-last'), false);
+  assert.equal(loadProfileContext(dshHome, 'desktop').plugins.find((p) => p.name === 'pkg-shared').effectiveEnabled, false);
+});
+
+test('regression #2: re-applying a deck with selectedPackages preserves prior state.decks[deckId].plugins', async (t) => {
+  const tmp = makeTempDir(t);
+  const dshHome = path.join(tmp, '.dsh');
+  const profileDir = createBaseProfile(dshHome);
+  const { runner } = makeFakeCliRunner(profileDir, {
+    'pkg-one': { version: '1.0.0', cordisId: 'pkg-one-id' },
+    'pkg-two': { version: '1.0.0', cordisId: 'pkg-two-id' },
+  });
+
+  const deck = {
+    schemaVersion: 1,
+    id: 'subset-deck',
+    name: 'Subset Deck',
+    plugins: [
+      { package: 'pkg-one', version: '1.0.0', cordisId: 'pkg-one-id' },
+      { package: 'pkg-two', version: '1.0.0', cordisId: 'pkg-two-id' },
+    ],
+  };
+
+  await applyDecklist({ dshHome, profile: 'desktop', source: deck, cliRunner: runner });
+  await applyDecklist({
+    dshHome,
+    profile: 'desktop',
+    source: deck,
+    selectedPackages: ['pkg-one'],
+    cliRunner: runner,
+  });
+
+  const state = loadState(dshHome, 'desktop');
+  const savedDeck = state.decks.find((d) => d.id === 'subset-deck');
+  assert.deepEqual(savedDeck.plugins.sort(), ['pkg-one', 'pkg-two']);
+});
+
+test('regression #3: unresolvable Windows dsh.cmd shim is skipped and triggers manualCommands fallback without EINVAL', async (t) => {
+  const tmp = makeTempDir(t);
+  const dshHome = path.join(tmp, '.dsh');
+  createBaseProfile(dshHome);
+  const binDir = path.join(tmp, 'win-bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const shimPath = path.join(binDir, 'dsh.cmd');
+  fs.writeFileSync(shimPath, '@echo off\r\necho broken shim\r\n', 'utf8');
+
+  assert.equal(detectDshCli({ dshHome, env: { PATH: binDir }, platform: 'win32' }), null);
+  assert.equal(detectDshCli({ dshHome, env: { DSH_CLI: shimPath, PATH: '' }, platform: 'win32' }), null);
+
+  if (process.platform === 'win32') {
+    const prevPath = process.env.PATH;
+    const prevDshCli = process.env.DSH_CLI;
+    process.env.PATH = binDir;
+    delete process.env.DSH_CLI;
+    t.after(() => {
+      process.env.PATH = prevPath;
+      if (prevDshCli !== undefined) process.env.DSH_CLI = prevDshCli;
+    });
+
+    const res = await applyDecklist({
+      dshHome,
+      profile: 'desktop',
+      source: {
+        schemaVersion: 1,
+        id: 'win-shim-deck',
+        name: 'Win Shim Deck',
+        plugins: [{ package: 'shim-missing-pkg', version: '1.0.0' }],
+      },
+    });
+    assert.deepEqual(res.failedInstalls, []);
+    assert.deepEqual(res.manualCommands, ['dsh plugin --profile desktop add shim-missing-pkg@1.0.0']);
+  }
+});
+
+test('regression #4: applyDecklist enables preinstalled !inBundles plugins (with and without cordisId) and sets restartRequired', async (t) => {
+  const tmp = makeTempDir(t);
+  const dshHome = path.join(tmp, '.dsh');
+  const profileDir = createBaseProfile(dshHome);
+
+  // Install two plugins in dependencies ONLY (NOT in dsh.profile.bundles).
+  installMockPlugin(profileDir, 'unbundled-with-cid', {
+    version: '1.0.0',
+    cordisId: 'unbundled-cid',
+    addToPackage: true,
+    addToBundles: false,
+  });
+  installMockPlugin(profileDir, 'unbundled-bundle-only', {
+    version: '1.0.0',
+    cordisId: null,
+    addToPackage: true,
+    addToBundles: false,
+  });
+  // Also mark unbundled-cid disabled in cordis.patch.yml to verify both bundles + patch get updated.
+  fs.appendFileSync(
+    path.join(profileDir, 'cordis.patch.yml'),
+    '  - id: unbundled-cid\n    name: unbundled-with-cid\n    disabled: true\n',
+    'utf8'
+  );
+
+  const res = await applyDecklist({
+    dshHome,
+    profile: 'desktop',
+    source: {
+      schemaVersion: 1,
+      id: 'unbundled-deck',
+      name: 'Unbundled Deck',
+      plugins: [
+        { package: 'unbundled-with-cid', version: '1.0.0', cordisId: 'unbundled-cid' },
+        { package: 'unbundled-bundle-only', version: '1.0.0' },
+      ],
+    },
+  });
+
+  assert.deepEqual(res.enabled.sort(), ['unbundled-bundle-only', 'unbundled-with-cid']);
+  assert.equal(res.restartRequired, true);
+  const ctx = loadProfileContext(dshHome, 'desktop');
+  assert.equal(ctx.plugins.find((p) => p.name === 'unbundled-with-cid').effectiveEnabled, true);
+  assert.equal(ctx.plugins.find((p) => p.name === 'unbundled-bundle-only').effectiveEnabled, true);
+  assert.ok(ctx.bundles.includes('unbundled-with-cid'));
+  assert.ok(ctx.bundles.includes('unbundled-bundle-only'));
+
+  const state = loadState(dshHome, 'desktop');
+  assert.deepEqual(
+    state.appliedDecks['unbundled-deck'].enabledPackages.sort(),
+    ['unbundled-bundle-only', 'unbundled-with-cid']
+  );
+
+  // Uninstalling in disable mode re-disables both without deleting from dependencies
+  const un = uninstallDeck({ dshHome, profile: 'desktop', deckId: 'unbundled-deck', mode: 'disable' });
+  assert.deepEqual(un.reDisabledPackages.sort(), ['unbundled-bundle-only', 'unbundled-with-cid']);
+  const ctxAfter = loadProfileContext(dshHome, 'desktop');
+  assert.ok(ctxAfter.pkg.dependencies['unbundled-with-cid']);
+  assert.ok(ctxAfter.pkg.dependencies['unbundled-bundle-only']);
+  assert.equal(ctxAfter.plugins.find((p) => p.name === 'unbundled-with-cid').effectiveEnabled, false);
+  assert.equal(ctxAfter.plugins.find((p) => p.name === 'unbundled-bundle-only').effectiveEnabled, false);
 });
