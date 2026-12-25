@@ -1,0 +1,63 @@
+{
+  "name": "@qingfeng155/dsh-decklist",
+  "version": "0.1.0",
+  "description": "DeepSeek Harness (DSH) scene deck hot-switcher and redacted declarative decklist manager",
+  "type": "module",
+  "main": "./src/host/index.js",
+  "bin": {
+    "dsh-decklist": "src/cli/index.js"
+  },
+  "exports": {
+    ".": "./src/host/index.js",
+    "./core": "./src/core/index.js",
+    "./client": "./src/client/index.js",
+    "./cli": "./src/cli/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src/",
+    "cordis.patch.yml",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "cordis",
+    "decklist",
+    "plugin"
+  ],
+  "author": "lzk2040",
+  "license": "MIT",
+  "homepage": "https://github.com/lzk2040/dsh-decklist#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lzk2040/dsh-decklist.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "dsh": ">=0.2.1-rc.2 <0.3.0 || >=0.3.0-rc.1 <0.4.0-0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    },
+    "engines": {
+      "dsh": ">=0.2.1-rc.2 <0.3.0 || >=0.3.0-rc.1 <0.4.0-0"
+    }
+  }
+}
