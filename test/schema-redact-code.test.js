@@ -158,6 +158,10 @@ test('redactConfigObject strips sensitive keys, secret prefixes, Windows/Unix ho
     enabled: true,
     note: null,
     publicEndpoint: 'https://api.example.com/v1/chat',
+    publicFcDomain: 'https://fc.example.com/api',
+    publicFdDomain: 'https://fdic.gov/',
+    safeDiskWord: 'disk-space-available',
+    safeLocalhostPrefixDomain: 'https://localhost.example.com/status',
     apiKey: 'plain-key-value',
     nested: {
       webhookToken: 'whsec_abc',
@@ -165,6 +169,8 @@ test('redactConfigObject strips sensitive keys, secret prefixes, Windows/Unix ho
       safeCount: 42,
       bearerHeader: 'Bearer super-secret-jwt',
       openAiKeyAlias: 'sk-1234567890abcdef',
+      parenSecret: '(sk-123456)',
+      commaSecret: 'a,ghp_123456',
       ghTokenAlias: 'ghp_1234567890abcdef',
       ghFineAlias: 'github_pat_123456',
       slackAlias: 'xoxb-1234-5678',
@@ -177,6 +183,11 @@ test('redactConfigObject strips sensitive keys, secret prefixes, Windows/Unix ho
       lanUrl: 'http://192.168.1.5:8080/api',
       loopbackUrl: 'http://127.0.0.1:3000/callback',
       mappedIpv6LoopbackUrl: 'http://[::ffff:127.0.0.1]:8080/hook',
+      ipv6UlaFcUrl: 'http://[fc00::1]:8080/internal',
+      ipv6UlaFdUrl: 'http://[fd12::1]/internal',
+      embeddedZeroUrl: 'listen on (http://0.0.0.0:3000)',
+      embeddedSubLocalhostUrl: 'proxy="http://api.localhost:8080",',
+      embeddedMappedIpv6Url: 'target=[http://[::ffff:127.0.0.1]:8080];',
       localhostUrl: 'http://localhost:9000/mcp',
       tenNetUrl: 'https://10.0.0.8/internal',
       rfc172Url: 'http://172.16.4.2:8000',
@@ -193,6 +204,10 @@ test('redactConfigObject strips sensitive keys, secret prefixes, Windows/Unix ho
     enabled: true,
     note: null,
     publicEndpoint: 'https://api.example.com/v1/chat',
+    publicFcDomain: 'https://fc.example.com/api',
+    publicFdDomain: 'https://fdic.gov/',
+    safeDiskWord: 'disk-space-available',
+    safeLocalhostPrefixDomain: 'https://localhost.example.com/status',
     nested: {
       safeCount: 42,
       safePublic172Url: 'https://172.32.0.1/public',
@@ -208,6 +223,8 @@ test('redactConfigObject strips sensitive keys, secret prefixes, Windows/Unix ho
     'nested.password',
     'nested.bearerHeader',
     'nested.openAiKeyAlias',
+    'nested.parenSecret',
+    'nested.commaSecret',
     'nested.ghTokenAlias',
     'nested.ghFineAlias',
     'nested.slackAlias',
@@ -220,6 +237,11 @@ test('redactConfigObject strips sensitive keys, secret prefixes, Windows/Unix ho
     'nested.lanUrl',
     'nested.loopbackUrl',
     'nested.mappedIpv6LoopbackUrl',
+    'nested.ipv6UlaFcUrl',
+    'nested.ipv6UlaFdUrl',
+    'nested.embeddedZeroUrl',
+    'nested.embeddedSubLocalhostUrl',
+    'nested.embeddedMappedIpv6Url',
     'nested.localhostUrl',
     'nested.tenNetUrl',
     'nested.rfc172Url',
@@ -330,6 +352,21 @@ test('encodeDeckCode / decodeDeckCode round-trips, strips empty defaults, reject
   const reEncoded = encodeDeckCode(decoded);
   assert.equal(reEncoded, code);
   assert.deepEqual(decodeDeckCode(reEncoded), decoded);
+
+  // Different input key orderings produce identical deterministic DSHDECK1 code
+  const deckOrderA = makeValidDecklist({
+    plugins: [
+      { package: 'opt-plugin', version: '^1.0.0', config: { b: 2, a: 1, z_a: true, A_z: false } },
+    ],
+    extensions: { y: 2, x: 1 },
+  });
+  const deckOrderB = makeValidDecklist({
+    plugins: [
+      { package: 'opt-plugin', version: '^1.0.0', config: { A_z: false, z_a: true, a: 1, b: 2 } },
+    ],
+    extensions: { x: 1, y: 2 },
+  });
+  assert.equal(encodeDeckCode(deckOrderA), encodeDeckCode(deckOrderB));
 
   // Tamper 1 char in checksum -> must throw checksum error
   const lastChar = code.at(-1);

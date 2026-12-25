@@ -13,7 +13,7 @@ function sortKeysDeterministically(value) {
   }
   if (value !== null && typeof value === 'object') {
     const out = {};
-    for (const key of Object.keys(value).sort((a, b) => a.localeCompare(b))) {
+    for (const key of Object.keys(value).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
       out[key] = sortKeysDeterministically(value[key]);
     }
     return out;

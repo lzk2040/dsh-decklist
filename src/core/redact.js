@@ -2,7 +2,7 @@ const SENSITIVE_KEY_RE =
   /(?:key|token|secret|pass|passwd|pwd|auth|cookie|credential|private|webhook|bearer|session|cert)/i;
 
 const SECRET_PREFIX_RE =
-  /(?:^|[\s=:'"])(?:sk-|ghp_|gho_|github_pat_|xoxb-|AIza|AKIA)[A-Za-z0-9._-]+/;
+  /(?:^|[\s=:'",;([{])(?:sk-|ghp_|gho_|github_pat_|xoxb-|AIza|AKIA)[A-Za-z0-9._-]+/;
 const BEARER_VALUE_RE = /(?:^|\s)Bearer\s+\S+/i;
 
 const WIN_USER_PATH_RE = /[A-Za-z]:\\Users\\[^\\]+/i;
@@ -10,8 +10,12 @@ const MAC_USER_PATH_RE = /\/Users\/[^/\s]+/;
 const LINUX_USER_PATH_RE = /\/home\/[^/\s]+/;
 
 const EMBEDDED_URL_CREDS_RE = /[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/\s:@]+:[^/\s@]+@/;
-const EMBEDDED_PRIVATE_URL_RE =
-  /(?:https?|wss?):\/\/(?:localhost|\[?::1\]?|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3})(?::\d+)?(?=[/?#\s]|$)/i;
+const PRIVATE_IPV4_HOST_PATTERN =
+  '(?:0\\.0\\.0\\.0|127\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|192\\.168\\.\\d{1,3}\\.\\d{1,3}|172\\.(?:1[6-9]|2\\d|3[01])\\.\\d{1,3}\\.\\d{1,3}|169\\.254\\.\\d{1,3}\\.\\d{1,3})';
+const EMBEDDED_PRIVATE_URL_RE = new RegExp(
+  `(?:https?|wss?):\\/\\/(?:(?:[a-z0-9-]+\\.)*localhost|\\[?::1\\]?|\\[::ffff:${PRIVATE_IPV4_HOST_PATTERN}\\]|${PRIVATE_IPV4_HOST_PATTERN})(?::\\d+)?(?=[/?#\\s)"',;\\]]|$)`,
+  'i'
+);
 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_YAML_CONFIG_DEPTH = 3;
@@ -55,7 +59,7 @@ function isPrivateOrLoopbackHost(hostname) {
     }
   }
 
-  if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) {
+  if (host.includes(':') && (/^(?:fc|fd)[0-9a-f]{2}:/.test(host) || host.startsWith('fe80:'))) {
     return true;
   }
   return false;
