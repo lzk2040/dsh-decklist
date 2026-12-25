@@ -65,7 +65,7 @@ function isPlainObject(value) {
  */
 export function isAuthorizedRequest(req, { requireWriteIntent = false } = {}) {
   const remoteAddress = req?.socket?.remoteAddress || '';
-  if (remoteAddress && !LOOPBACK_ADDRS.has(remoteAddress)) {
+  if (!LOOPBACK_ADDRS.has(remoteAddress)) {
     return { ok: false, status: 403, reason: 'Forbidden: non-loopback client' };
   }
 
@@ -75,14 +75,15 @@ export function isAuthorizedRequest(req, { requireWriteIntent = false } = {}) {
   }
 
   const origin = getHeader(req, 'origin');
-  if (origin && origin !== 'null') {
+  if (origin) {
     try {
       const parsed = new URL(origin);
-      const isLocalOrigin =
-        parsed.protocol === 'dsh-app:' ||
-        parsed.hostname === 'localhost' ||
-        parsed.hostname === '127.0.0.1' ||
-        parsed.hostname === '[::1]';
+      const isHttpLocal =
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        (parsed.hostname === 'localhost' ||
+          parsed.hostname === '127.0.0.1' ||
+          parsed.hostname === '[::1]');
+      const isLocalOrigin = parsed.protocol === 'dsh-app:' || isHttpLocal;
       if (!isLocalOrigin) {
         return { ok: false, status: 403, reason: 'Forbidden: untrusted origin' };
       }

@@ -123,7 +123,7 @@ function makeMockReq({
   req.method = method;
   req.url = url;
   req.headers = { ...headers };
-  req.socket = { remoteAddress };
+  req.socket = remoteAddress === null ? {} : { remoteAddress };
 
   process.nextTick(() => {
     if (rawBody !== undefined) {
@@ -219,15 +219,23 @@ test('host metadata and authorization checks', () => {
     assert.equal(isAuthorizedRequest({ socket: { remoteAddress: addr }, headers: {} }).ok, true);
   }
 
-  // Non-loopback blocked
-  const nonLoop = isAuthorizedRequest({ socket: { remoteAddress: '192.168.1.9' }, headers: {} });
-  assert.equal(nonLoop.ok, false);
-  assert.equal(nonLoop.status, 403);
+  // Non-loopback and missing/empty remoteAddress blocked (fail-closed)
+  for (const req of [
+    { socket: { remoteAddress: '192.168.1.9' }, headers: {} },
+    { socket: { remoteAddress: '' }, headers: {} },
+    { socket: {}, headers: {} },
+    { headers: {} },
+  ]) {
+    const blocked = isAuthorizedRequest(req);
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.status, 403);
+  }
 
   // Trusted origins allowed
   for (const origin of [
     'dsh-app://desktop',
     'http://localhost:5173',
+    'https://localhost:5173',
     'http://127.0.0.1:8080',
     'http://[::1]:8080',
   ]) {
@@ -235,8 +243,16 @@ test('host metadata and authorization checks', () => {
     assert.equal(res.ok, true, `expected origin ${origin} to be allowed`);
   }
 
-  // Untrusted & malformed origins blocked
-  for (const origin of ['https://evil.com', 'https://localhost.evil.com', 'not-a-url']) {
+  // Untrusted, null, non-http local, & malformed origins blocked
+  for (const origin of [
+    'null',
+    'https://evil.com',
+    'https://localhost.evil.com',
+    'file://localhost/etc/passwd',
+    'ftp://127.0.0.1/data',
+    'ws://[::1]:8080',
+    'not-a-url',
+  ]) {
     const res = isAuthorizedRequest({ socket: { remoteAddress: '127.0.0.1' }, headers: { origin } });
     assert.equal(res.ok, false, `expected origin ${origin} to be blocked`);
     assert.equal(res.status, 403);
@@ -276,19 +292,31 @@ test('host HTTP security guards: IP, headers, size cap, method, traversal, and a
     plugins: [{ package: 'gamma-new', version: '1.0.0' }],
   });
 
-  // 403 on non-loopback
+  // 403 on non-loopback and missing/empty remoteAddress
   let res = await invokeHost({}, { remoteAddress: '192.168.1.9' }, { dshHome });
   assert.equal(res.statusCode, 403);
   assert.equal(res.getHeader('content-type'), 'application/json; charset=utf-8');
   assert.equal(res.getHeader('cache-control'), 'no-store');
   assert.equal(res.getHeader('x-content-type-options'), 'nosniff');
 
+  res = await invokeHost({}, { remoteAddress: '' }, { dshHome });
+  assert.equal(res.statusCode, 403);
+
+  res = await invokeHost({}, { remoteAddress: null }, { dshHome });
+  assert.equal(res.statusCode, 403);
+
   // 403 on cross-site
   res = await invokeHost({}, { headers: { 'sec-fetch-site': 'cross-site' } }, { dshHome });
   assert.equal(res.statusCode, 403);
 
-  // 403 on untrusted origin
+  // 403 on untrusted, null, and non-http local origin
   res = await invokeHost({}, { headers: { origin: 'https://evil.com' } }, { dshHome });
+  assert.equal(res.statusCode, 403);
+
+  res = await invokeHost({}, { headers: { origin: 'null' } }, { dshHome });
+  assert.equal(res.statusCode, 403);
+
+  res = await invokeHost({}, { headers: { origin: 'file://localhost/tmp/a.html' } }, { dshHome });
   assert.equal(res.statusCode, 403);
 
   // 403 on POST missing write intent header
