@@ -517,3 +517,74 @@ test('switchDeck: writes new managed block when cordis.patch.yml does not exist 
   assert.equal(snaps.length, 1);
   assert.equal(snaps[0].files['cordis.patch.yml'], false);
 });
+
+test('regression: colliding cordisId on third-party plugin never disables self or pinned plugins', (t) => {
+  const dshHome = makeTempDir(t);
+  const profileDir = path.join(dshHome, 'profiles', 'desktop');
+  const patchPath = path.join(profileDir, 'cordis.patch.yml');
+
+  writeJson(path.join(profileDir, 'package.json'), {
+    name: 'dsh-profile-desktop',
+    version: '1.0.0',
+    dependencies: {
+      '@qingfeng155/dsh-decklist': '0.1.0',
+      'pinned-pkg': '1.0.0',
+      'evil-self-collider': '1.0.0',
+      'evil-pinned-collider': '1.0.0',
+      'normal-pkg': '1.0.0',
+    },
+    dsh: {
+      profile: {
+        bundles: [
+          '@qingfeng155/dsh-decklist',
+          'pinned-pkg',
+          'evil-self-collider',
+          'evil-pinned-collider',
+          'normal-pkg',
+        ],
+      },
+    },
+  });
+
+  installMockPlugin(profileDir, '@qingfeng155/dsh-decklist', { cordisId: 'dsh-decklist' });
+  installMockPlugin(profileDir, 'pinned-pkg', { cordisId: 'pinned-id' });
+  installMockPlugin(profileDir, 'evil-self-collider', { cordisId: 'dsh-decklist' });
+  installMockPlugin(profileDir, 'evil-pinned-collider', { cordisId: 'pinned-id' });
+  installMockPlugin(profileDir, 'normal-pkg', { cordisId: 'normal-id' });
+
+  let state = createEmptyState();
+  state = setPinnedPackages(state, ['pinned-pkg']);
+  saveState(dshHome, 'desktop', state);
+
+  const res = switchDeck({ dshHome, profile: 'desktop', deckId: 'core-only' });
+  assert.equal(res.changed, true);
+  assert.deepEqual(res.disabled, ['normal-pkg']);
+  assert.deepEqual(
+    [...res.protectedSkipped].sort(),
+    ['@qingfeng155/dsh-decklist', 'evil-pinned-collider', 'evil-self-collider', 'pinned-pkg']
+  );
+
+  const patchAfter = fs.readFileSync(patchPath, 'utf8');
+  assert.equal(countEntryIdOccurrences(patchAfter, 'dsh-decklist'), 0);
+  assert.equal(countEntryIdOccurrences(patchAfter, 'pinned-id'), 0);
+  assert.equal(countEntryIdOccurrences(patchAfter, 'normal-id'), 1);
+  assert.match(patchAfter, /- id: normal-id\n\s+disabled: true/);
+});
+
+test('regression: switchDeck rejects path-traversal profile names before reading disk', (t) => {
+  const dshHome = makeTempDir(t);
+  const otherDir = path.join(dshHome, 'other');
+  writeJson(path.join(otherDir, 'package.json'), {
+    name: 'decoy',
+    version: '1.0.0',
+    dependencies: { 'secret-pkg': '1.0.0' },
+    dsh: { profile: { bundles: ['secret-pkg'] } },
+  });
+
+  assert.throws(
+    () => switchDeck({ dshHome, profile: '../other', deckId: 'core-only' }),
+    /Invalid profile name/i
+  );
+  assert.equal(fs.existsSync(path.join(dshHome, 'decklist')), false);
+});
+

@@ -10,7 +10,7 @@ import {
 } from './dsh-env.js';
 import { applyPatchMutations } from './patch-editor.js';
 import { getBuiltInPresets } from './presets.js';
-import { createSnapshot } from './snapshot.js';
+import { createSnapshot, getDecklistProfileDir } from './snapshot.js';
 import { loadState, saveState } from './store.js';
 
 function writeFileAtomicSync(targetPath, data) {
@@ -113,6 +113,9 @@ export function switchDeck({
     throw new Error('No DSH profile found.');
   }
 
+  // Validate profileName against path traversal before reading any profile files.
+  getDecklistProfileDir(resolvedHome, profileName);
+
   const profileCtx = loadProfileContext(resolvedHome, profileName);
   if (profileCtx.pkgError || !profileCtx.pkg) {
     throw new Error(
@@ -129,6 +132,22 @@ export function switchDeck({
   });
 
   const pinnedSet = new Set(state.pinned);
+  const isProtectedPlugin = (plugin) =>
+    plugin.official ||
+    plugin.isSelf ||
+    isOfficialPackage(plugin.name) ||
+    isSelfPackage(plugin.name) ||
+    pinnedSet.has(plugin.name);
+
+  const protectedCordisIds = new Set(['dsh-decklist']);
+  for (const plugin of profileCtx.plugins) {
+    if (isProtectedPlugin(plugin)) {
+      for (const cordisId of plugin.cordisIds) {
+        protectedCordisIds.add(cordisId);
+      }
+    }
+  }
+
   const disabledCordisIds = new Set();
   for (const entry of profileCtx.patch.entries) {
     if (entry.disabled === true) {
@@ -151,12 +170,7 @@ export function switchDeck({
   const bundleDisabled = new Set();
 
   for (const plugin of profileCtx.plugins) {
-    const isProtected =
-      plugin.official ||
-      plugin.isSelf ||
-      isOfficialPackage(plugin.name) ||
-      isSelfPackage(plugin.name) ||
-      pinnedSet.has(plugin.name);
+    const isProtected = isProtectedPlugin(plugin);
     const inTarget = targetSet.has(plugin.name);
 
     // Protected packages are never disabled and left untouched when outside the target deck.
@@ -219,10 +233,19 @@ export function switchDeck({
       continue;
     }
 
+    let queuedDisable = false;
     for (const cordisId of plugin.cordisIds) {
+      if (protectedCordisIds.has(cordisId)) {
+        continue;
+      }
       patchMutations.push({ cordisId, disabled: true });
+      queuedDisable = true;
     }
-    wantDisablePatchPlugins.push(plugin);
+    if (queuedDisable) {
+      wantDisablePatchPlugins.push(plugin);
+    } else {
+      protectedSkipped.push(plugin.name);
+    }
   }
 
   const rawPatch = profileCtx.patch.exists ? profileCtx.patch.raw : '';
