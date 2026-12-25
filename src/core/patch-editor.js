@@ -510,6 +510,9 @@ export function applyPatchMutations(rawContent, mutations) {
 
     const disabled = typeof mutation.disabled === 'boolean' ? mutation.disabled : undefined;
     const scalarEntries = extractFlatScalarConfig(mutation.seedConfig);
+    if (disabled === undefined && scalarEntries.length === 0) {
+      continue;
+    }
     appendToManagedBlock(lines, doc, cordisId, disabled, scalarEntries);
     mutated = true;
     addUnique(managedWritten, managedSeen, cordisId);

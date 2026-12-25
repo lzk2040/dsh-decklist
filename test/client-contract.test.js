@@ -634,3 +634,165 @@ test('profile switch clears stale snapshots, discards out-of-order responses, aw
   assert.match(extractText(tree), /快照回滚 \(0\)/);
   assert.match(extractText(tree), /加载快照列表失败：disk error/);
 });
+
+test('plan and apply includes already_installed packages in selectedPackages while preserving subset selection', async () => {
+  const fetchCalls = [];
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+  const decklistJson = JSON.stringify({
+    schemaVersion: 1,
+    id: 'team-pack',
+    name: 'Team Pack',
+    plugins: [
+      { package: '@qingfeng155/dsh-already', version: '^1.0.0' },
+      { package: '@qingfeng155/dsh-enable', version: '^1.0.0' },
+      { package: '@qingfeng155/dsh-install', version: '^1.0.0' },
+      { package: '@qingfeng155/dsh-diff', version: '^2.0.0' },
+    ],
+  });
+
+  const mockReact = createMockReact();
+  const { registered } = loadClientModule({
+    mockReact,
+    fetchImpl: async (url, init = {}) => {
+      const u = String(url);
+      fetchCalls.push({ url: u, init });
+      if (u.startsWith('/api/dsh-decklist/overview')) {
+        return makeJsonResponse(makeProfileOverview('desktop', 'Desktop Deck'));
+      }
+      if (u.startsWith('/api/dsh-decklist/snapshots')) {
+        return makeJsonResponse({ ok: true, profile: 'desktop', snapshots: [] });
+      }
+      if (u === '/api/dsh-decklist/plan') {
+        return makeJsonResponse({
+          ok: true,
+          plan: {
+            sourceType: 'json',
+            decklist: { id: 'team-pack', name: 'Team Pack' },
+            summary: {
+              total: 4,
+              alreadyInstalled: 1,
+              toEnable: 1,
+              toInstall: 1,
+              versionDiff: 1,
+              conflictCount: 0,
+            },
+            conflicts: [],
+            items: {
+              already_installed: [
+                { package: '@qingfeng155/dsh-already', installedVersion: '1.0.0' },
+              ],
+              to_enable: [
+                { package: '@qingfeng155/dsh-enable', installedVersion: '1.0.0', inBundles: true },
+              ],
+              to_install: [
+                { package: '@qingfeng155/dsh-install', version: '^1.0.0', optional: false },
+              ],
+              version_diff: [
+                {
+                  package: '@qingfeng155/dsh-diff',
+                  installedVersion: '1.5.0',
+                  requestedVersion: '^2.0.0',
+                },
+              ],
+              config_to_seed: [],
+              config_skipped_existing: [],
+              skipped_unsafe: [],
+            },
+          },
+        });
+      }
+      if (u === '/api/dsh-decklist/apply') {
+        return makeJsonResponse({
+          ok: true,
+          result: { summary: 'Applied team-pack', snapshotId: 'snap-apply-1', restartRequired: false },
+        });
+      }
+      throw new Error(`Unexpected URL: ${u}`);
+    },
+  });
+
+  const DecklistSettingsPage = registered[0].component;
+  mockReact.render(DecklistSettingsPage);
+  await mockReact.flushEffects();
+
+  // Open Import & Plan tab
+  let tree = mockReact.render(DecklistSettingsPage);
+  const importTabBtn = collectNodes(
+    tree,
+    (n) => n.type === 'button' && extractText(n).includes('导入与抄作业')
+  )[0];
+  assert.ok(importTabBtn, 'Import tab button should exist');
+  importTabBtn.props.onClick();
+
+  // Paste decklist JSON and run "预演 Plan"
+  tree = mockReact.render(DecklistSettingsPage);
+  const textarea = collectNodes(tree, (n) => n.type === 'textarea')[0];
+  assert.ok(textarea, 'Import textarea should exist');
+  textarea.props.onChange({ target: { value: decklistJson } });
+
+  tree = mockReact.render(DecklistSettingsPage);
+  const planBtn = collectNodes(
+    tree,
+    (n) => n.type === 'button' && extractText(n).includes('预演 Plan')
+  )[0];
+  assert.ok(planBtn, 'Plan button should exist');
+  planBtn.props.onClick();
+  await tick();
+
+  tree = mockReact.render(DecklistSettingsPage);
+  assert.match(extractText(tree), /@qingfeng155\/dsh-already/);
+
+  // Uncheck the to_install package to verify subset selection stays respected
+  const installLabel = collectNodes(
+    tree,
+    (n) => n.type === 'label' && extractText(n).includes('@qingfeng155/dsh-install')
+  )[0];
+  assert.ok(installLabel, 'to_install label should exist');
+  const installCheckbox = collectNodes(
+    installLabel,
+    (n) => n.type === 'input' && n.props.type === 'checkbox'
+  )[0];
+  assert.ok(installCheckbox, 'to_install checkbox should exist');
+  installCheckbox.props.onChange({ target: { checked: false } });
+
+  // Enable switchAfterApply ("套用后切为当前独占卡组")
+  tree = mockReact.render(DecklistSettingsPage);
+  const switchLabel = collectNodes(
+    tree,
+    (n) => n.type === 'label' && extractText(n).includes('套用后切为当前独占卡组')
+  )[0];
+  assert.ok(switchLabel, 'switchAfterApply label should exist');
+  const switchCheckbox = collectNodes(
+    switchLabel,
+    (n) => n.type === 'input' && n.props.type === 'checkbox'
+  )[0];
+  assert.ok(switchCheckbox, 'switchAfterApply checkbox should exist');
+  switchCheckbox.props.onChange({ target: { checked: true } });
+
+  // Click "快照并安全套用"
+  tree = mockReact.render(DecklistSettingsPage);
+  const applyBtn = collectNodes(
+    tree,
+    (n) => n.type === 'button' && extractText(n).includes('快照并安全套用')
+  )[0];
+  assert.ok(applyBtn, 'Apply button should exist');
+  applyBtn.props.onClick();
+  await tick();
+
+  const applyCall = fetchCalls.find((c) => c.url === '/api/dsh-decklist/apply');
+  assert.ok(applyCall, 'expected POST /api/dsh-decklist/apply');
+  assert.equal(applyCall.init.method, 'POST');
+  assert.equal(applyCall.init.headers['X-DSH-Decklist-Intent'], 'write');
+  const body = JSON.parse(applyCall.init.body);
+  assert.equal(body.profile, 'desktop');
+  assert.equal(body.switchAfterApply, true);
+  assert.deepEqual(
+    body.selectedPackages.sort(),
+    [
+      '@qingfeng155/dsh-already',
+      '@qingfeng155/dsh-diff',
+      '@qingfeng155/dsh-enable',
+    ].sort()
+  );
+  assert.equal(body.selectedPackages.includes('@qingfeng155/dsh-install'), false);
+});

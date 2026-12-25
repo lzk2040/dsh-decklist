@@ -522,6 +522,9 @@ window.__ModuleLoader__.load({
             for (const item of nextPlan?.items?.version_diff || []) {
               nextSelected[item.package] = true;
             }
+            for (const item of nextPlan?.items?.already_installed || []) {
+              nextSelected[item.package] = true;
+            }
             setSelectedPackages(nextSelected);
             setForceVersionPackages({});
             setNotice(

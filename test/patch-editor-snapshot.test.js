@@ -448,3 +448,24 @@ test('formatYamlId quotes scoped and YAML-indicator IDs cleanly and matches them
   assert.equal(countInsertLevelId(toggled.content, '@scope/plugin'), 1);
   assert.ok(toggled.content.includes('- id: "@scope/plugin"\n    disabled: false\n'));
 });
+
+test('skips empty untracked managed stub when disabled is undefined and seedConfig has only non-scalar values', () => {
+  const existing = '- insert:\n  - id: alpha\n    disabled: false\n';
+
+  for (const input of ['', existing]) {
+    const res = applyPatchMutations(input, [
+      { cordisId: 'nested-only', seedConfig: { ui: { theme: 'dark' } } },
+      { cordisId: 'array-only', seedConfig: { items: ['a', 'b'] } },
+    ]);
+
+    assert.equal(res.changed, false);
+    assert.equal(res.content, input);
+    assert.equal(res.managedWritten.length, 0);
+    assert.equal(res.seededConfigs.length, 0);
+    assert.equal(res.updatedInPlace.length, 0);
+    assert.equal(res.content.includes('- id: nested-only'), false);
+    assert.equal(res.content.includes('- id: array-only'), false);
+    assert.equal(res.content.includes(MANAGED_START), false);
+    assert.equal(res.content.includes(MANAGED_END), false);
+  }
+});
