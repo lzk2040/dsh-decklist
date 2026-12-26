@@ -1,7 +1,8 @@
 {
   "name": "@qingfeng155/dsh-decklist",
   "version": "0.1.0",
-  "description": "DeepSeek Harness (DSH) scene deck hot-switcher and redacted declarative decklist manager",
+  "description": "DSH 卡组配装管理器：1 秒 HMR 场景热切换、脱敏配方与 DSHDECK1 短码分享、Plan 冲突预演与快照回滚（零依赖/零 Token 税）。Scene loadout switcher & redacted decklist manager for DeepSeek Harness.",
+  "icon": "./docs/assets/icon-180.png",
   "type": "module",
   "main": "./src/host/index.js",
   "bin": {
@@ -13,27 +14,40 @@
     "./client": "./src/client/index.js",
     "./cli": "./src/cli/index.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
+    "./icon": "./docs/assets/icon-180.png",
     "./package.json": "./package.json"
   },
   "files": [
-    "src/",
+    "src",
     "cordis.patch.yml",
+    "docs/assets",
+    "README.md",
+    "README.en.md",
+    "CHANGELOG.md",
     "LICENSE",
-    "README.md"
+    "package.json"
   ],
   "scripts": {
     "test": "node --test"
   },
   "keywords": [
     "dsh",
+    "dsh-plugin",
     "deepseek-harness",
     "cordis",
     "decklist",
+    "loadout",
+    "recipe",
+    "presets",
+    "rollback",
     "plugin"
   ],
   "author": "lzk2040",
   "license": "MIT",
   "homepage": "https://github.com/lzk2040/dsh-decklist#readme",
+  "bugs": {
+    "url": "https://github.com/lzk2040/dsh-decklist/issues"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/lzk2040/dsh-decklist.git"

@@ -1,119 +1,94 @@
-# @qingfeng155/dsh-decklist
+<p align="center">
+  <img src="./docs/assets/icon-180.png" width="96" height="96" alt="dsh-decklist icon" />
+</p>
 
-Scene deck hot-switcher and redacted declarative decklist manager for **DeepSeek Harness (DSH)**.
+# `@qingfeng155/dsh-decklist` — DSH 卡组配装与脱敏配方管理器
 
-> **Community Third-Party Plugin Disclaimer**  
-> `@qingfeng155/dsh-decklist` is an independent, community-maintained third-party plugin. It is **not** an official DeepSeek product and is not affiliated with or endorsed by DeepSeek.
+**简体中文** | [English](README.en.md)
 
-## Features
+> **社区第三方插件声明**：`@qingfeng155/dsh-decklist` 是由社区独立开发维护的 DeepSeek Harness (DSH) 第三方插件，**并非 DeepSeek 官方产品**，亦无官方背书或隶属关系。
 
-- **Zero Runtime Dependencies & Zero Build Step** — Pure Node.js (`>= 20.0.0`) ESM core/host/CLI plus a direct `window.__ModuleLoader__` React Settings UI (`settings.section`, `order: 56`, label `卡组配装`).
-- **Zero Agent Token Tax** — Registers **0** Agent tools; everything runs through a hardened loopback HTTP API and an offline CLI.
-- **HMR-Friendly Scene Hot-Switching** — Switches between saved decks and dynamic built-in presets (`core-only`, `all-installed`, `coding-auto`) by editing only `cordis.patch.yml` (comment-preserving managed block) without modifying `package.json` unless you opt into `--allow-restart` / bundle editing.
-- **Redacted Export & `DSHDECK1:` Share Codes** — Exports clean `decklist.v1` JSON or compressed, checksummed `DSHDECK1:` strings while automatically stripping secrets, API keys, Bearer tokens, local user paths, URL credentials, private/loopback URLs, and `file:`/`link:` local specs.
-- **Safe Additive Import & Conflict Preview (`plan` -> `apply`)** — Inspect `already_installed`, `to_enable`, `to_install`, `version_diff`, `config_to_seed`, `config_skipped_existing`, `skipped_unsafe`, and `conflicts[]` before touching disk. Existing user configs and installed versions are preserved by default.
-- **Exclusive Provenance Uninstall** — Tracks what each imported deck installed, enabled, and seeded, reference-counting against `official` ∪ `self` ∪ `pinned` ∪ other `appliedDecks` (ignoring local scene shortcuts). Never deletes `node_modules` so rollbacks remain reversible.
-- **Pre-Write Snapshots & One-Click Rollback** — Every mutating operation (`switch`, `apply`, `uninstall`) snapshots `package.json`, `cordis.patch.yml`, and `state.json` under `<dshHome>/decklist/profiles/<profile>/snapshots/`.
+**告别“装了 30 个插件全开狂烧 Token 税”，让 DSH 配装像换卡组一样 1 秒热切，像抄卡组码一样安全分享。**
 
-## Install
+---
 
-Requirements: Node.js `>= 20.0.0` and DSH `>=0.2.1-rc.2 <0.3.0 || >=0.3.0-rc.1 <0.4.0-0`.
+## 核心特性
 
-Install into a DSH profile:
+- **零外部运行时依赖 & 零构建步骤**：纯 Node.js（`>= 20.0.0`）ESM 核心/宿主/CLI + 宿主 React 设置面板（`settings.section`，`order: 56`，入口名「卡组配装」），无任何第三方 npm 供应链包。
+- **零 Agent 工具 Token 税**：默认向大模型注册 **0** 个工具，不占用一丁点对话上下文。
+- **1 秒 HMR 场景热切换（我的卡组）**：把已装插件编成多套场景卡组（如「极简编码」「深度调研」「视觉多模态」），通过行级保注释编辑 `cordis.patch.yml` 的 `disabled: true | false` 触发热重载，**免重启秒切**；官方 `@deepseek-ai/*`、`dsh-decklist` 自身与用户钉选的核心插件（如 `dsh-market`、`dsh-checkup`）受到永久保护，绝不会被误关。
+- **自动脱敏导出 & `DSHDECK1:` 分享短码**：挑选插件子集导出为 `decklist.v1` JSON 或紧凑短码 `DSHDECK1:<base64url>.<sha256_8>`；自动跳过本地 `file:`/`link:` 私有包，递归抹除 API Key、Token、Bearer、本机用户路径（`C:\Users\...` / `/Users/...` / `/home/...`）、URL 认证信息及内网地址，导出前清晰展示脱敏清单。
+- **`terraform plan` 式增量套用与冲突预检（导入与抄作业）**：支持粘贴 `DSHDECK1:` 短码、JSON、本地 `.json` 文件（UI 通过浏览器 `FileReader` 读取）或公开 HTTPS URL，先预演 `already_installed` / `to_enable` / `to_install` / `version_diff` / `config_to_seed` / `config_skipped_existing` / `skipped_unsafe` 及作用域/Cordis ID 冲突；默认**增量模式**（不关闭你现有插件、不覆写本机已有配置、不强行降级已有版本）。
+- **归属账本 & 独占整组卸载**：精确记录每个导入卡组新装/启用的包与写入的初始配置；整组卸载时仅按「其他已导入卡组 + 常驻保护列表」做引用计数（不会被本地“全开模式”卡组阻塞），支持 `disable`（默认）与 `remove`（仅移除声明、不物理删 `node_modules`），确保离线快照回滚随时 100% 可逆。
+- **写前强制快照 & 离线 CLI 急救**：每次 `switch` / `apply` / `uninstall` 写入前均自动快照 `package.json`、`cordis.patch.yml` 与 `state.json`；即使某个坏插件导致 DSH 界面打不开，也能在终端一键回滚。
+
+---
+
+## 安装与使用
+
+环境要求：Node.js `>= 20.0.0`，DSH `>=0.2.1-rc.2 <0.3.0 || >=0.3.0-rc.1 <0.4.0-0`。
+
+### 1. 作为 DSH 插件安装（推荐）
 
 ```bash
 dsh plugin --profile desktop add @qingfeng155/dsh-decklist
 ```
 
-After restarting DSH, open **Settings → 卡组配装** (`DSH Decklist`).
+重启 DSH 后，打开 **设置（Settings）→ 卡组配装** 即可可视化操作（含「我的卡组」「导入与抄作业」「快照回滚」三标签页及 4 套零第三方背书风险的内置起步模板）。
 
-You can also run the offline CLI without opening DSH:
-
-```bash
-npx @qingfeng155/dsh-decklist help
-```
-
-## Offline CLI Reference
+### 2. 离线应急 CLI
 
 ```bash
-# List saved decks, built-in presets, active deck, and applied provenance records
+# 查看已保存卡组、内置起步模板与已导入账本
 npx @qingfeng155/dsh-decklist list --profile desktop
 
-# Preview or hot-switch to a saved deck or dynamic preset
-npx @qingfeng155/dsh-decklist switch coding-auto --profile desktop --dry-run
-npx @qingfeng155/dsh-decklist switch coding-auto --profile desktop
-npx @qingfeng155/dsh-decklist switch my-deck --profile desktop --allow-restart
+# 1 秒切换到极简裸机模式（加 --dry-run 仅预演不写盘）
+npx @qingfeng155/dsh-decklist switch core-only --profile desktop --dry-run
+npx @qingfeng155/dsh-decklist switch core-only --profile desktop
 
-# Export redacted decklist.v1 JSON or DSHDECK1: share code
-npx @qingfeng155/dsh-decklist export --profile desktop --id my-deck --name "My Deck" --out my-deck.decklist.json
-npx @qingfeng155/dsh-decklist export --profile desktop --id my-deck --name "My Deck" --code
-npx @qingfeng155/dsh-decklist export --profile desktop --id my-deck --name "My Deck" --plugins pkg-a,pkg-b --no-config
+# 导出脱敏卡组 JSON 并生成 DSHDECK1 分享短码
+npx @qingfeng155/dsh-decklist export --profile desktop --name "极简编码" --plugins pkg-a,pkg-b --code
 
-# Read-only preflight plan from file, HTTPS URL, or DSHDECK1: share code
-npx @qingfeng155/dsh-decklist plan ./my-deck.decklist.json --profile desktop
-npx @qingfeng155/dsh-decklist plan "DSHDECK1:..." --profile desktop --json
+# 预演与安全增量套用（支持 DSHDECK1: 短码、本地 JSON 或 HTTPS URL）
+npx @qingfeng155/dsh-decklist plan "DSHDECK1:..." --profile desktop
+npx @qingfeng155/dsh-decklist apply "DSHDECK1:..." --profile desktop
 
-# Additively apply a decklist (creates pre-write snapshot first)
-npx @qingfeng155/dsh-decklist apply ./my-deck.decklist.json --profile desktop --dry-run
-npx @qingfeng155/dsh-decklist apply "DSHDECK1:..." --profile desktop --yes
-npx @qingfeng155/dsh-decklist apply ./my-deck.decklist.json --profile desktop --manual-only --switch-after
+# 独占整组卸载已导入卡组（disable 仅禁用 / remove 移除声明，均保留离线回滚能力）
+npx @qingfeng155/dsh-decklist uninstall <deckId> --profile desktop --mode disable
 
-# Uninstall an applied deck using exclusive provenance
-npx @qingfeng155/dsh-decklist uninstall my-deck --profile desktop --mode disable
-npx @qingfeng155/dsh-decklist uninstall my-deck --profile desktop --mode remove
-
-# Emergency snapshot inspection and rollback
+# 查看写前快照并一键回滚急救
 npx @qingfeng155/dsh-decklist snapshots --profile desktop
 npx @qingfeng155/dsh-decklist rollback <snapshotId> --profile desktop
 ```
 
-Key flags: `-p, --profile <name>`, `--dsh-home <path>`, `--dry-run`, `--json`, `--code`, `-o, --out <file>`, `--id <slug>`, `--name <title>`, `--description <text>`, `--author <name>`, `--tags <a,b>`, `--plugins <a,b>`, `--no-config`, `--mode <disable|remove>`, `--allow-restart`, `-y, --yes`, `--manual-only`, `--switch-after`.
+---
 
-## `decklist.v1` & `DSHDECK1:` Format
+## 安全边界设计
 
-A `decklist.v1` document is a strict, validated JSON object (max `256 KiB`, max `100` plugins):
+- **严格本机 HTTP 准入**：`/api/dsh-decklist/*` 仅放行回环地址（`127.0.0.1` / `::1` / `::ffff:127.0.0.1`，缺失 `remoteAddress` 默认拒绝）、拦截 `Sec-Fetch-Site: cross-site` 与非本机/空 `Origin`（拒绝 `Origin: null`），所有 `POST` 写操作强制校验 `X-DSH-Decklist-Intent: write` 防 CSRF 头，响应强制 `Cache-Control: no-store` 与 `X-Content-Type-Options: nosniff`。
+- **禁止 HTTP 读本地文件**：HTTP `/plan` 与 `/apply` 强制锁定 `allowLocalFile: false`；前端导入本地 JSON 全程在浏览器端通过 `FileReader` 解析。
+- **防 SSRF 远程拉取**：仅允许 `https://`，拒绝内嵌账号密码与 `localhost`/`*.localhost`，对每一跳重定向（最多 3 跳）重新做 DNS 解析并拦截所有私有/回环/链路本地/CGNAT/IPv4-mapped IPv6 网段，限制 `256 KiB` 体积与 `10s` 超时。
+- **防炸包 & 防命令注入**：`DSHDECK1:` 解码前校验 SHA-256 摘要并限制解压上限 `256 KiB`；仅接受合法 npm 包名与 semver；调用 DSH CLI 一律使用 `execFile(..., { shell: false })` 参数数组（Windows 下自动解包 `.cmd` shim 或优雅降级为可复制手动命令）。
+- **防路径穿越 & 保注释编辑**：`profile` 与 `snapshotId` 在任何读盘前严格校验并做目录逃逸检查；`cordis.patch.yml` 原地更新已有 `- id:`（零重复 ID），完整保留 BOM、CRLF/LF、注释与已有 `config:`，遇到注释吞行异常直接拒绝盲写。
 
-```json
-{
-  "schemaVersion": 1,
-  "id": "sister-safety-demo",
-  "name": "Sister Safety Demo",
-  "description": "Sample safety decklist containing only @qingfeng155/dsh-checkup.",
-  "tags": ["safety", "diagnostics", "demo"],
-  "plugins": [
-    {
-      "package": "@qingfeng155/dsh-checkup",
-      "version": "^0.4.0",
-      "cordisId": "dsh-checkup"
-    }
-  ]
-}
-```
+---
 
-- **`DSHDECK1:` Share Code** — Encodes the canonicalized, key-sorted `decklist.v1` JSON with raw Deflate (level 9), `base64url`, and an 8-hex-char SHA-256 checksum: `DSHDECK1:<base64url>.<sha256_8>`. Decoding verifies the checksum and caps inflated size at `256 KiB` to block zip bombs.
-- **Conservative Redaction** — Config extraction handles shallow simple YAML scalars (depth ≤ 3) and omits complex YAML blocks, sensitive keys (`key`, `token`, `secret`, `pass`, `auth`, `cookie`, `credential`, `private`, `webhook`, `bearer`, `session`, `cert`), secret prefixes (`sk-`, `ghp_`, `github_pat_`, `xoxb-`, `AIza`, `AKIA`, `Bearer `), OS home directory paths, URL credentials, and loopback/private network URLs. Every omission is returned in `redactions[]`.
+## 后续路线图（Roadmap / v2+）
 
-## Security Boundaries
+`decklist.v1` Schema 已预留 `extensions: {}` 字段，MVP 上线验证真实需求后将按社区反馈逐步推进：
 
-- **Zero Agent Tools** — Host plugin registers only the `/api/dsh-decklist` prefix route.
-- **Loopback & CSRF Protection** — Requests are restricted to loopback addresses (`127.0.0.1`, `::1`, `::ffff:127.0.0.1`); missing `remoteAddress` fails closed. `Sec-Fetch-Site: cross-site` and untrusted `Origin` headers (including `Origin: null`) are rejected. Every `POST` requires `X-DSH-Decklist-Intent: write`.
-- **No Local File Input Over HTTP** — `/plan` and `/apply` enforce `allowLocalFile: false` over HTTP (browser file imports read file contents client-side via `FileReader`).
-- **SSRF-Safe Remote Fetch** — Remote decklist imports require `https://` URLs with DNS resolution checks blocking loopback, RFC 1918, link-local, CGNAT/private IPv4 & IPv6 ULA ranges, redirect limits, and payload size caps.
-- **Strict Validation & Safe Execution** — Package names must match strict npm syntax (`<= 214` chars, no `..`, no `file:`/`link:`/`git:`/shell specs); versions allow only semver or `latest`/`*`. CLI invocations run with `shell: false` (Windows `.cmd`/`.bat` shims are unwrapped to Node + JS entrypoints).
-- **Protected Core & Atomic Writes** — Official `@deepseek-ai/*` packages, `@qingfeng155/dsh-decklist` itself, and user-pinned packages are never disabled or uninstalled. Writes use atomic temp-file renames after creating a snapshot, and `uninstall` retains `node_modules` so rollback stays reversible.
-- **Path Traversal Guards** — Profile names and snapshot IDs are strictly validated against directory traversal before any filesystem access.
+- **v2.0 — Skills 与 MCP 打包同步（`extensions.skills` / `extensions.mcp`）**：支持可选打包 `SKILL.md` 目录与声明式 MCP Server 配置，提供跨平台环境变量占位符（`${ENV:VAR}`）与本机依赖预检。
+- **v2.1 — 生态联动增强**：可选接入 `dsh-plugin-radar` 公开兼容状态徽章，并与姊妹插件 `@qingfeng155/dsh-checkup` 联动展示卡组估算 Token 税。
+- **v2.2 — 分发与更新**：支持已导入卡组的版本漂移检查（`update`）与一键生成适合博客/README 的 Markdown 分享卡片。
 
-## v2+ Roadmap
+---
 
-- **Skills & MCP Packaging** — Optional declarative slots `extensions.skills` and `extensions.mcp` (schema already reserves `extensions` as a validated JSON object in `decklist.v1`) so complete workspace setups can be shared alongside plugins.
-- **Ecosystem Integration** — Deeper integration with sibling community tools **`dsh-plugin-radar`** (discovery & curation feeds) and **`dsh-checkup`** (pre-switch health/conflict scores and post-apply verification).
-
-## Development
+## 开发与测试
 
 ```bash
-node --test
+npm test
 ```
 
 ## License
 
-MIT © [lzk2040](https://github.com/lzk2040/dsh-decklist)
+MIT © [lzk2040](https://github.com/lzk2040)

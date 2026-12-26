@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180" fill="none">
+  <defs>
+    <!-- Back-left mint-teal card (echoes official Subagent mint-teal accent) -->
+    <linearGradient id="cardMint" x1="34" y1="30" x2="108" y2="118" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5EEAD4"/>
+      <stop offset="100%" stop-color="#14B8A6"/>
+    </linearGradient>
+    <!-- Back-right sky-cyan card (echoes official Search/Voice sky-cyan accent) -->
+    <linearGradient id="cardCyan" x1="72" y1="32" x2="148" y2="122" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7DD3FC"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <!-- Front focal card (DeepSeek signature periwinkle-to-royal blue) -->
+    <linearGradient id="cardBlue" x1="48" y1="54" x2="132" y2="148" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="52%" stop-color="#4F6EF7"/>
+      <stop offset="100%" stop-color="#4353E8"/>
+    </linearGradient>
+    <!-- Subtle top glass sheen on front card -->
+    <linearGradient id="cardSheen" x1="90" y1="56" x2="90" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="softShadow" x="26" y="42" width="128" height="120" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#1E3A8A" flood-opacity="0.16"/>
+    </filter>
+  </defs>
+
+  <!-- Back-left card (mint-teal) -->
+  <g transform="rotate(-11 72 86)">
+    <rect x="38" y="40" width="66" height="82" rx="15" fill="url(#cardMint)" fill-opacity="0.88"/>
+  </g>
+
+  <!-- Back-right card (sky-cyan) -->
+  <g transform="rotate(11 108 86)">
+    <rect x="76" y="40" width="66" height="82" rx="15" fill="url(#cardCyan)" fill-opacity="0.82"/>
+  </g>
+
+  <!-- Front focal deck card (royal blue) -->
+  <g filter="url(#softShadow)">
+    <rect x="52" y="56" width="76" height="90" rx="16" fill="url(#cardBlue)"/>
+    <rect x="52" y="56" width="76" height="90" rx="16" fill="url(#cardSheen)"/>
+    <rect x="52.75" y="56.75" width="74.5" height="88.5" rx="15.25" stroke="#FFFFFF" stroke-opacity="0.24" stroke-width="1.5"/>
+  </g>
+
+  <!-- Minimal white loadout/checklist glyph inside front card -->
+  <circle cx="71" cy="84" r="4.5" fill="#FFFFFF" fill-opacity="0.96"/>
+  <rect x="81" y="79.5" width="30" height="9" rx="4.5" fill="#FFFFFF" fill-opacity="0.96"/>
+
+  <circle cx="71" cy="103" r="4.5" fill="#FFFFFF" fill-opacity="0.82"/>
+  <rect x="81" y="98.5" width="24" height="9" rx="4.5" fill="#FFFFFF" fill-opacity="0.82"/>
+
+  <circle cx="71" cy="122" r="4.5" fill="#99F6E4" fill-opacity="0.95"/>
+  <rect x="81" y="117.5" width="17" height="9" rx="4.5" fill="#99F6E4" fill-opacity="0.95"/>
+</svg>
