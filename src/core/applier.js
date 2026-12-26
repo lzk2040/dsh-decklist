@@ -167,6 +167,7 @@ function resolveWindowsCmdShim(shimPath) {
     expanded = expanded.replace(/%~dp0[\\/]?/gi, `${shimDir}${path.sep}`);
     expanded = expanded.replace(/%dp0%[\\/]?/gi, `${shimDir}${path.sep}`);
     if (/%[^%]+%/.test(expanded)) continue;
+    expanded = expanded.replace(/\\/g, path.sep);
     const resolved = path.resolve(shimDir, expanded);
     if (isExistingFile(resolved)) {
       return resolved;
