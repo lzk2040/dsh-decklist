@@ -24,6 +24,19 @@
 
 ---
 
+## 界面预览
+
+### 1. 我的卡组 & 自动脱敏导出（Settings → 卡组配装）
+![Settings Decks and Redacted Export](./docs/assets/settings-decks.png)
+
+### 2. 导入与抄作业（Plan 分级 Diff + 冲突预检）
+![Import Plan Diff and Conflict Preflight](./docs/assets/settings-import-plan.png)
+
+### 3. 离线应急 CLI（热切换 · 导出短码 · 预演 · 快照回滚）
+![Offline CLI Demo](./docs/assets/cli-decklist.png)
+
+---
+
 ## 安装与使用
 
 环境要求：Node.js `>= 20.0.0`，DSH `>=0.2.1-rc.2 <0.3.0 || >=0.3.0-rc.1 <0.4.0-0`。

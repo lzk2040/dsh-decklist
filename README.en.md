@@ -32,6 +32,19 @@
 
 ---
 
+## Screenshots
+
+### 1. Local Decks & Redacted Export (`Settings → 卡组配装`)
+![Settings Decks and Redacted Export](./docs/assets/settings-decks.png)
+
+### 2. Import & Plan Preflight (Diff + Conflict Detection)
+![Import Plan Diff and Conflict Preflight](./docs/assets/settings-import-plan.png)
+
+### 3. Offline Emergency CLI
+![Offline CLI Demo](./docs/assets/cli-decklist.png)
+
+---
+
 ## Installation
 
 ### 1. As a DeepSeek Harness Plugin

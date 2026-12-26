@@ -20,6 +20,7 @@
   "files": [
     "src",
     "cordis.patch.yml",
+    "screenshots.json",
     "docs/assets",
     "README.md",
     "README.en.md",
